@@ -3058,6 +3058,9 @@ pub fn run() {
                 }
                 // macOS：点程序坞图标会发 Reopen；窗口是「收进托盘」而不是销毁，
                 // 系统不会替我们把它叫回来，所以在这里走和托盘一样的恢复动作。
+                // Reopen 变体只在 macOS 的 Tauri 里存在，必须条件编译，
+                // 否则 Windows / Linux 会因「no variant named Reopen」编译失败。
+                #[cfg(target_os = "macos")]
                 tauri::RunEvent::Reopen { .. } => show_main_window(app_handle),
                 _ => {}
             }
