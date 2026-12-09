@@ -136,8 +136,8 @@ export default function ConnectionForm({ initial, env, t, onClose, onSaved }: Pr
     [protocol]
   );
 
-  // 新建连接时挂载点用后端给的平台默认值（Linux 家目录、macOS /Volumes）：
-  // /mnt 属于 root 普通用户建不了目录，macOS 挂家目录 Finder 又看不见。
+  // 新建连接时挂载点用后端给的平台默认值（Linux/macOS 都在家目录下）：
+  // /mnt、/Volumes 都属于 root，普通用户建不了目录，不该要求 sudo。
   // 编辑已有连接不动它的设置。
   useEffect(() => {
     if (editing || win) return;

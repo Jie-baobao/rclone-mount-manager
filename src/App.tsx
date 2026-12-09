@@ -215,7 +215,7 @@ export default function App() {
       })
       .then((un) => unlisteners.push(un));
 
-    // 老配置：挂载点在 /mnt 下的，后端已经挪到家目录（/mnt 要 root，会弹密码）
+    // 老配置：挂载点在 /mnt、/Volumes 下的，后端已经挪到家目录（系统目录要 root 权限）
     events
       .onTargetsMigrated((moved) => {
         const tr = tRef.current;

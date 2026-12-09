@@ -379,9 +379,9 @@ fn home_dir() -> Option<std::path::PathBuf> {
     std::env::var_os("HOME").map(std::path::PathBuf::from)
 }
 
-/// 新建连接时的默认挂载目标。Windows 给一个固定盘符；macOS 用 /Volumes（Finder 侧栏
-/// 只显示挂载在 /Volumes 下的卷，挂家目录里看不见；/Volumes 是 root:admin 且 admin 组
-/// 可写，管理员账户建目录不需要授权）；Linux 放家目录下，因为 /mnt 属于 root，
+/// 新建连接时的默认挂载目标。Windows 给一个固定盘符；macOS 放家目录下的
+/// `~/Volumes/nas`（/Volumes 属于 root，普通用户建目录会被系统拒绝，
+/// 不能再要求 sudo）；Linux 也放家目录下，因为 /mnt 属于 root，
 /// 普通用户建不了目录，一挂就报权限错误（deepin 上实测）。
 #[tauri::command]
 fn default_mount_target() -> String {
@@ -391,7 +391,9 @@ fn default_mount_target() -> String {
     }
     #[cfg(target_os = "macos")]
     {
-        "/Volumes/nas".to_string()
+        home_dir()
+            .map(|h| h.join("Volumes").join("nas").to_string_lossy().to_string())
+            .unwrap_or_else(|| "/Volumes/nas".to_string())
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
@@ -402,26 +404,55 @@ fn default_mount_target() -> String {
     }
 }
 
+/// macOS 上 `/Volumes/<名字>` 的免提权替身：家目录下的 `~/Volumes/<名字>`。
+/// /Volumes 属于 root，普通用户建不了子目录；只处理一层名字，避免把用户
+/// 指定的多层路径悄悄改到别处。
+#[cfg(target_os = "macos")]
+fn mac_fallback_target(target: &str) -> Option<String> {
+    let t = target.trim().trim_end_matches('/');
+    let name = t.strip_prefix("/Volumes/")?;
+    if name.is_empty() || name.contains('/') || name == "." || name == ".." {
+        return None;
+    }
+    let home = home_dir()?;
+    Some(
+        home.join("Volumes")
+            .join(name)
+            .to_string_lossy()
+            .to_string(),
+    )
+}
+
 /// 确保 unix 的挂载点目录存在。FUSE 要求挂载点先建好，缺了 rclone 直接
 /// `cannot open: /mnt/nas: No such file or directory`。
-/// 家目录这种位置普通权限就能建；`/mnt` 之类的要 root，Linux 上顺手走一次
-/// pkexec（polkit 弹系统授权窗），省得用户自己开终端敲 sudo。macOS 没有 pkexec，
-/// 建不出来就把补救命令写进错误里。
+/// 返回 Some(新路径) 表示原位置建不出来、已经改用免提权的家目录路径，
+/// 调用方要把这个路径写回连接配置（否则界面显示的还是失败的那个）。
 #[cfg(unix)]
-fn ensure_mount_point(target: &str) -> Result<(), String> {
+fn ensure_mount_point(target: &str) -> Result<Option<String>, String> {
     let t = target.trim();
     if t.is_empty() {
-        return Ok(());
+        return Ok(None);
     }
     let p = std::path::Path::new(t);
     if p.is_dir() {
-        return Ok(());
+        return Ok(None);
     }
     if p.exists() {
         return Err(format!("挂载点 {t} 已存在，但不是目录。换一个位置再试。"));
     }
     if std::fs::create_dir_all(p).is_ok() {
-        return Ok(());
+        return Ok(None);
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        // /Volumes 建不了是常态（非管理员账户），直接改挂到家目录，
+        // 不再让用户开终端 sudo mkdir。
+        if let Some(fallback) = mac_fallback_target(t) {
+            if std::fs::create_dir_all(&fallback).is_ok() {
+                return Ok(Some(fallback));
+            }
+        }
     }
 
     #[cfg(target_os = "linux")]
@@ -442,7 +473,7 @@ fn ensure_mount_point(target: &str) -> Result<(), String> {
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
             loop {
                 match child.try_wait() {
-                    Ok(Some(st)) if st.success() && p.is_dir() => return Ok(()),
+                    Ok(Some(st)) if st.success() && p.is_dir() => return Ok(None),
                     Ok(Some(_)) => break,
                     Ok(None) if std::time::Instant::now() < deadline => {
                         std::thread::sleep(std::time::Duration::from_millis(200));
@@ -467,11 +498,17 @@ fn ensure_mount_point(target: &str) -> Result<(), String> {
             )
         })
         .unwrap_or_default();
-    // macOS 连家目录挂载点都不推荐了（Finder 看不见），失败就只能手动建
     #[cfg(target_os = "macos")]
-    let alt = String::new();
+    let alt = home_dir()
+        .map(|h| {
+            format!(
+                "，或者把「目标位置」改到家目录下（例如 {}/Volumes/nas），那里不需要管理员权限",
+                h.display()
+            )
+        })
+        .unwrap_or_default();
     Err(format!(
-        "挂载点 {t} 不存在，自动创建被系统拒绝（需要管理员权限）。请在终端执行 `sudo mkdir -p {t}` 后重试{alt}。"
+        "挂载点 {t} 不存在，自动创建被系统拒绝（需要管理员权限）。请换一个可写的目标位置{alt}。"
     ))
 }
 
@@ -501,9 +538,8 @@ fn normalize_target(raw: &str) -> String {
 
 /// 老版本的默认挂载点在 `/mnt/<名字>` 下，而 `/mnt` 属于 root：开了自动登录的用户
 /// 每次挂载都要弹一次 polkit 授权窗输密码。这里把这类连接一次性挪到家目录
-/// （`~/mnt/<名字>`），从此挂载不再需要任何密码。
-/// macOS 额外把 `~/mnt/<名字>`、`/mnt/<名字>` 一起迁到 `/Volumes/<名字>`——Finder 侧栏
-/// 只显示挂载在 /Volumes 下的卷，挂别处看不见（和 Linux 进不了磁盘列表是同一类问题）。
+/// （Linux 是 `~/mnt/<名字>`，macOS 是 `~/Volumes/<名字>`），从此挂载不再需要任何密码。
+/// macOS 上 `/Volumes` 是 root 所有的，普通用户建不了子目录，不能再当默认挂载点。
 /// 更深的层级（如 /mnt/disk/nas）可能是用户有意为之，不作改动。
 /// 返回 (连接名, 新路径)，前端据此弹一次提示。
 #[cfg(unix)]
@@ -530,8 +566,9 @@ fn migrate_mnt_targets(app: &AppHandle) -> Vec<(String, String)> {
             continue;
         }
         let new_target = if cfg!(target_os = "macos") {
-            let nt = format!("/Volumes/{rest}");
-            // /Volumes 下已有同名位置（比如真插了块叫 nas 的盘）就不动，免得打架
+            let Some(h) = &home else { continue };
+            let nt = h.join("Volumes").join(rest).to_string_lossy().to_string();
+            // 家目录下已有同名位置（可能是以前挂过的残留）就不动，免得打架
             if std::path::Path::new(&nt).exists() {
                 continue;
             }
@@ -552,6 +589,60 @@ fn migrate_mnt_targets(app: &AppHandle) -> Vec<(String, String)> {
     moved
 }
 
+/// 以前 macOS 的默认挂载点是 `/Volumes/<名字>`，但 /Volumes 属于 root，
+/// 普通账户建不了子目录。启动时把这类连接挪到 `~/Volumes/<名字>`；
+/// 已经建好 /Volumes/<名字> 的（管理员手动建过）保持原样。
+#[cfg(target_os = "macos")]
+fn migrate_volumes_targets(app: &AppHandle) -> Vec<(String, String)> {
+    let mut moved = Vec::new();
+    let mut conns = store::load_connections(app);
+    for c in conns.iter_mut() {
+        let t = c.target.trim().to_string();
+        let Some(nt) = mac_fallback_target(&t) else {
+            continue;
+        };
+        // 目录存在就说明这个位置已经可用，不要动正在挂着的卷
+        if std::path::Path::new(&t).is_dir() {
+            continue;
+        }
+        let np = std::path::Path::new(&nt);
+        if np.exists() && !np.is_dir() {
+            continue;
+        }
+        if std::fs::create_dir_all(np).is_err() {
+            continue;
+        }
+        c.target = nt.clone();
+        moved.push((c.name.clone(), nt));
+    }
+    if !moved.is_empty() {
+        let _ = store::save_connections(app, &conns);
+    }
+    moved
+}
+
+/// 挂载时才会发现 /Volumes 建不出来：把替代路径写回配置并通知界面，
+/// 否则界面还显示老路径，下次启动又要碰一次权限。
+#[cfg(target_os = "macos")]
+fn persist_mount_fallback(app: &AppHandle, id: &str, new_target: &str) {
+    let mut conns = store::load_connections(app);
+    let Some(c) = conns.iter_mut().find(|c| c.id == id) else {
+        return;
+    };
+    if c.target == new_target {
+        return;
+    }
+    let name = c.name.clone();
+    c.target = new_target.to_string();
+    if store::save_connections(app, &conns).is_ok() {
+        let _ = app.emit(
+            "mount-target-migrated",
+            vec![(name, new_target.to_string())],
+        );
+        let _ = app.emit("connections-changed", ());
+    }
+}
+
 /// 启动挂载并把会话登记进状态表
 fn start_session(app: &AppHandle, state: &AppState, conn: &Connection, restarts: u32) -> Result<u32, String> {
     let log_path = store::mount_log_path(app, &conn.id)?;
@@ -562,9 +653,19 @@ fn start_session(app: &AppHandle, state: &AppState, conn: &Connection, restarts:
 
     // Unix 的 FUSE 挂载要求挂载点目录已经存在（Windows 盘符由系统管，不需要），
     // 缺了 rclone 会直接 CRITICAL: cannot open: /mnt/nas: no such file or directory。
-    // 这里尽力帮用户补一个，需要提权时走 pkexec；真补不出来就把补救方法写进错误里。
+    // macOS 上 /Volumes 建不出来时会自动改到家目录，并把新路径写回连接配置。
     #[cfg(unix)]
-    ensure_mount_point(&conn.target)?;
+    let _mount_fallback = ensure_mount_point(&conn.target)?;
+
+    #[cfg(target_os = "macos")]
+    let conn_owned = _mount_fallback.map(|new_target| {
+        persist_mount_fallback(app, &conn.id, &new_target);
+        let mut c = conn.clone();
+        c.target = new_target;
+        c
+    });
+    #[cfg(target_os = "macos")]
+    let conn = conn_owned.as_ref().unwrap_or(conn);
 
     let rc_port = free_port();
     // 挂载失败时把生成的会话配置删掉：里面带着从凭据库搬出来的密码，
@@ -1334,6 +1435,16 @@ fn open_url(url: String) -> Result<(), String> {
     update::open_url(&url)
 }
 
+/// 把主窗口叫回前台：托盘、Dock 图标、第二次启动都用同一套动作，
+/// show 之后再 unminimize —— 只 show() 的话最小化状态在 macOS 上不会解除。
+fn show_main_window(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+    }
+}
+
 /// Ctrl+W / ⌘W：关窗不退出。托盘可用就隐藏到托盘（和点 X 的行为一致），
 /// 托盘没建成就退化为最小化，避免窗口藏起来再也找不回。
 #[tauri::command]
@@ -2056,11 +2167,7 @@ fn queue_sendto(app: &AppHandle, req: sendto::SendRequest) {
         app.state::<AppState>()
             .sendto_held
             .store(true, Ordering::SeqCst);
-        if let Some(w) = app.get_webview_window("main") {
-            let _ = w.show();
-            let _ = w.unminimize();
-            let _ = w.set_focus();
-        }
+        show_main_window(app);
         return;
     }
 
@@ -2073,11 +2180,7 @@ fn queue_sendto(app: &AppHandle, req: sendto::SendRequest) {
         }
         // 退路：小窗建不起来，至少别让用户以为没反应
         Err(_) => {
-            if let Some(w) = app.get_webview_window("main") {
-                let _ = w.show();
-                let _ = w.unminimize();
-                let _ = w.set_focus();
-            }
+            show_main_window(app);
             let _ = app.emit_to("main", "sendto-request", req);
         }
     }
@@ -2743,20 +2846,12 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
             } = event
             {
                 let app = tray.app_handle();
-                if let Some(w) = app.get_webview_window("main") {
-                    let _ = w.show();
-                    let _ = w.unminimize();
-                    let _ = w.set_focus();
-                }
+                show_main_window(app);
             }
         })
         .on_menu_event(|app, event| match event.id.as_ref() {
             "show" => {
-                if let Some(w) = app.get_webview_window("main") {
-                    let _ = w.show();
-                    let _ = w.unminimize();
-                    let _ = w.set_focus();
-                }
+                show_main_window(app);
             }
             "mount_all" => {
                 let _ = app.emit("tray-action", "mount_all");
@@ -2797,11 +2892,7 @@ pub fn run() {
                 Some(req) => queue_sendto(app, req),
                 // 普通的重复启动：把收在托盘里的窗口叫出来
                 None => {
-                    if let Some(w) = app.get_webview_window("main") {
-                        let _ = w.show();
-                        let _ = w.unminimize();
-                        let _ = w.set_focus();
-                    }
+                    show_main_window(app);
                 }
             }
         }))
@@ -2830,7 +2921,9 @@ pub fn run() {
             // 每次挂载都会被要求输密码。必须在自动挂载之前做。
             #[cfg(unix)]
             {
-                let moved = migrate_mnt_targets(app.handle());
+                let mut moved = migrate_mnt_targets(app.handle());
+                #[cfg(target_os = "macos")]
+                moved.extend(migrate_volumes_targets(app.handle()));
                 if !moved.is_empty() {
                     let _ = app.emit("mount-target-migrated", moved);
                 }
@@ -2855,10 +2948,7 @@ pub fn run() {
             }
             let silent = silent_arg && lock_cfg.silent_start && !startup_lock;
             if (!silent && pending.is_none()) || startup_lock {
-                if let Some(w) = app.get_webview_window("main") {
-                    let _ = w.show();
-                    let _ = w.set_focus();
-                }
+                show_main_window(app.handle());
             }
 
             // 本应用没在跑的时候点了「发送到」：文件和目标盘就在自己的命令行里
@@ -2956,13 +3046,20 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("Tauri 应用构建失败")
         .run(|app_handle, event| {
-            if let tauri::RunEvent::Exit = event {
-                let state = app_handle.state::<AppState>();
-                let drained: Vec<(String, Session)> = state.sessions.lock().unwrap().drain().collect();
-                for (_, mut s) in drained {
-                    let _ = s.child.kill();
-                    let _ = s.child.wait();
+            match event {
+                tauri::RunEvent::Exit => {
+                    let state = app_handle.state::<AppState>();
+                    let drained: Vec<(String, Session)> =
+                        state.sessions.lock().unwrap().drain().collect();
+                    for (_, mut s) in drained {
+                        let _ = s.child.kill();
+                        let _ = s.child.wait();
+                    }
                 }
+                // macOS：点程序坞图标会发 Reopen；窗口是「收进托盘」而不是销毁，
+                // 系统不会替我们把它叫回来，所以在这里走和托盘一样的恢复动作。
+                tauri::RunEvent::Reopen { .. } => show_main_window(app_handle),
+                _ => {}
             }
         });
 }
