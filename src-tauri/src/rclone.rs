@@ -872,8 +872,25 @@ pub fn build_mount_args(
     args.push("--retries".into());
     args.push("3".into());
 
+    // macOS + macFUSE：把卷标成「本地卷」，Finder 才会在左侧「位置」栏和桌面
+    // 像真硬盘一样显示，卸载后图标自动消失。macFUSE 默认把卷标成「非本地」，
+    // Finder 当成网络卷处理，很多情况下既不进侧边栏也不上桌面——只改挂载点
+    // 路径（/Volumes/...）是不够的，v0.3.18/0.3.19 就是栽在这里。
+    // 只给 macFUSE 加：FUSE-T 是基于 NFS 的另一套实现，不认 macFUSE 的 local 选项，
+    // 传了反而可能挂载失败。local 由 macFUSE 官方标记为实验性（会生成 .Trashes），
+    // 但这是让 FUSE 卷进 Finder「位置」栏的唯一开关，社区（sshfs 等）普遍在用。
+    #[cfg(target_os = "macos")]
+    {
+        let macfuse = std::path::Path::new("/Library/Filesystems/macfuse.fs").exists();
+        if macfuse {
+            args.push("--option".into());
+            args.push("local".into());
+        }
+    }
+
     // 自定义参数放最后：rclone 对同名 flag 取「后出现的那个」，
     // 所以用户能覆盖上面的默认值（比如把 --dir-cache-time 调大）。
+    // 用户若真不想用 local（实验性选项），可在「额外参数」里自行处理。
     for extra in parse_extra_args(&conn.extra_args)? {
         args.push(extra);
     }

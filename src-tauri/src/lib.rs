@@ -380,10 +380,11 @@ fn home_dir() -> Option<std::path::PathBuf> {
 }
 
 /// 新建连接时的默认挂载目标。Windows 给一个固定盘符；macOS 用 `/Volumes/nas`
-/// —— 只有挂在这里，Finder 侧边栏「位置」和桌面才会像真硬盘一样显示磁盘图标，
-/// 卸载后图标自动消失。/Volumes 属于 root，首次挂载会弹一次系统授权把目录建好
-/// 并归属当前用户，之后挂载/卸载都不再需要权限。Linux 放家目录下，因为 /mnt
-/// 属于 root，普通用户建不了目录，一挂就报权限错误（deepin 上实测）。
+/// —— 这是 Mac 上卷的标准挂载位置。注意：光挂在 /Volumes 还不够，Finder 侧边栏
+/// 「位置」和桌面能否显示，取决于 macFUSE 的 `local` 挂载选项（见 rclone.rs 的
+/// build_mount_args），v0.3.20 起已加上。/Volumes 属于 root，首次挂载会弹一次
+/// 系统授权把目录建好并归属当前用户，之后挂载/卸载都不再需要权限。Linux 放家目录下，
+/// 因为 /mnt 属于 root，普通用户建不了目录，一挂就报权限错误（deepin 上实测）。
 #[tauri::command]
 fn default_mount_target() -> String {
     #[cfg(windows)]

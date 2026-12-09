@@ -2,6 +2,33 @@
 
 每个版本改了什么，按时间倒序列出。安装包在 [Releases](https://github.com/Jie-baobao/rclone-mount-manager/releases) 页面下载。
 
+## v0.3.20 — 2026-12-09
+
+### 修正（macOS）：挂载盘现在真的会出现在 Finder「位置」栏和桌面
+
+v0.3.18 / v0.3.19 为了让挂载盘在 Finder 里显示，改了好几轮挂载点路径（家目录 ↔ `/Volumes`），
+但实测发现**根本不在这**：盘是挂上了，挂载点也在 `/Volumes/nas`，mount 里能看到，
+可 Finder 侧边栏「位置」和桌面就是不显示。
+
+真正的原因是 **macFUSE 的默认行为**：它把挂载出来的卷标成「非本地卷」，Finder 当成网络卷处理，
+按 macOS 的规矩这类卷很多情况下不进侧边栏、也不上桌面。这跟挂在哪个目录没关系，
+光把挂载点挪到 `/Volumes` 是没用的——这一点在 v0.3.19 的说明里写错了，这版一并更正。
+
+- 挂载命令给 macFUSE 加上 `local` 选项（rclone 的 `--option local`），把卷标成**本地卷**，
+  Finder 这才像真硬盘一样在「位置」栏和桌面显示图标，卸载后图标自动消失
+- 只对 macFUSE 加这个选项：FUSE-T 是基于 NFS 的另一套实现，不认 macFUSE 的选项，
+  传了反而可能挂不上；用 FUSE-T 的用户行为不变
+- `local` 是 macFUSE 官方标注的实验性选项（会生成 `.Trashes` 等目录，个别情况下可能和磁盘仲裁
+  有点小摩擦），但它是让 FUSE 卷进 Finder 侧边栏的唯一开关，sshfs 等工具也一直这么用
+
+### 下载
+
+Windows 10/11 用 `Rclone.Mount.Manager_0.3.20_x64-setup.exe`，macOS 用
+`Rclone.Mount.Manager_0.3.20_x64.dmg`（Apple Silicon 用 `aarch64.dmg`），Linux 从下面 Assets 取对应包。
+
+> **升级提示**：直接覆盖安装即可，连接、设置、日志都保留。这一版只改了 macOS 的挂载参数，
+> 升级后把挂载盘卸载重挂一次，Finder 里就会出现。
+
 ## v0.3.19 — 2026-12-09
 
 ### 改进（macOS）
