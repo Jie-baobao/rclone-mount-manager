@@ -136,9 +136,9 @@ export default function ConnectionForm({ initial, env, t, onClose, onSaved }: Pr
     [protocol]
   );
 
-  // 新建连接时挂载点用后端给的平台默认值（Linux/macOS 都在家目录下）：
-  // /mnt、/Volumes 都属于 root，普通用户建不了目录，不该要求 sudo。
-  // 编辑已有连接不动它的设置。
+  // 新建连接时挂载点用后端给的平台默认值（macOS 是 /Volumes/nas，Linux 在家目录）：
+  // macOS 挂 /Volumes 才能让 Finder 当成磁盘显示；首次挂载会请一次管理员授权建目录，
+  // 之后免权限。编辑已有连接不动它的设置。
   useEffect(() => {
     if (editing || win) return;
     let alive = true;

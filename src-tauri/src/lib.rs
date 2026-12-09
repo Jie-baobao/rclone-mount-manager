@@ -379,10 +379,11 @@ fn home_dir() -> Option<std::path::PathBuf> {
     std::env::var_os("HOME").map(std::path::PathBuf::from)
 }
 
-/// 新建连接时的默认挂载目标。Windows 给一个固定盘符；macOS 放家目录下的
-/// `~/Volumes/nas`（/Volumes 属于 root，普通用户建目录会被系统拒绝，
-/// 不能再要求 sudo）；Linux 也放家目录下，因为 /mnt 属于 root，
-/// 普通用户建不了目录，一挂就报权限错误（deepin 上实测）。
+/// 新建连接时的默认挂载目标。Windows 给一个固定盘符；macOS 用 `/Volumes/nas`
+/// —— 只有挂在这里，Finder 侧边栏「位置」和桌面才会像真硬盘一样显示磁盘图标，
+/// 卸载后图标自动消失。/Volumes 属于 root，首次挂载会弹一次系统授权把目录建好
+/// 并归属当前用户，之后挂载/卸载都不再需要权限。Linux 放家目录下，因为 /mnt
+/// 属于 root，普通用户建不了目录，一挂就报权限错误（deepin 上实测）。
 #[tauri::command]
 fn default_mount_target() -> String {
     #[cfg(windows)]
@@ -391,9 +392,7 @@ fn default_mount_target() -> String {
     }
     #[cfg(target_os = "macos")]
     {
-        home_dir()
-            .map(|h| h.join("Volumes").join("nas").to_string_lossy().to_string())
-            .unwrap_or_else(|| "/Volumes/nas".to_string())
+        "/Volumes/nas".to_string()
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
@@ -404,8 +403,8 @@ fn default_mount_target() -> String {
     }
 }
 
-/// macOS 上 `/Volumes/<名字>` 的免提权替身：家目录下的 `~/Volumes/<名字>`。
-/// /Volumes 属于 root，普通用户建不了子目录；只处理一层名字，避免把用户
+/// macOS 上 `/Volumes/<名字>` 的免提权兜底：家目录下的 `~/Volumes/<名字>`。
+/// 用户拒绝管理员授权时退到这里，至少还能挂上；只处理一层名字，避免把用户
 /// 指定的多层路径悄悄改到别处。
 #[cfg(target_os = "macos")]
 fn mac_fallback_target(target: &str) -> Option<String> {
@@ -421,6 +420,67 @@ fn mac_fallback_target(target: &str) -> Option<String> {
             .to_string_lossy()
             .to_string(),
     )
+}
+
+/// 路径转成 shell 单引号字符串，供 osascript 的 `do shell script` 内嵌。
+#[cfg(target_os = "macos")]
+fn mac_shell_quote(p: &str) -> String {
+    format!("'{}'", p.replace('\'', "'\\''"))
+}
+
+/// AppleScript 源码字符串转义：整个 shell 命令会放进 do shell script 的双引号里。
+#[cfg(target_os = "macos")]
+fn applescript_escape(s: &str) -> String {
+    s.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+/// macOS 上 /Volumes 属于 root，普通进程建不了子目录。弹一次系统管理员授权，
+/// 把挂载点建好并 chown 给当前用户：之后 rclone 挂载、卸载都不再需要权限，
+/// Finder 也会把它当真正的卷显示在侧边栏「位置」和桌面，卸载后图标自动消失。
+/// `do shell script` 是以 root 运行的，$(id -u) 会得到 0，所以先在这里取真实用户
+/// 的 uid/gid 再嵌进脚本。返回是否成功建好目录（用户取消或失败返回 false）。
+#[cfg(target_os = "macos")]
+fn mac_create_mount_point(target: &str) -> bool {
+    use std::process::Command;
+    let uid = Command::new("id")
+        .arg("-u")
+        .output()
+        .ok()
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .map(|s| s.trim().to_string());
+    let gid = Command::new("id")
+        .arg("-g")
+        .output()
+        .ok()
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .map(|s| s.trim().to_string());
+    let (Some(uid), Some(gid)) = (uid, gid) else {
+        return false;
+    };
+
+    let q = applescript_escape(&mac_shell_quote(target));
+    let script = format!(
+        "do shell script \"mkdir -p {q} && chown {uid}:{gid} {q}\" with administrator privileges"
+    );
+    // 用户在授权窗里输密码可能慢，给三分钟；超时就杀掉，避免挂载一直转圈
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(180);
+    let Ok(mut child) = Command::new("osascript").args(["-e", &script]).spawn() else {
+        return false;
+    };
+    loop {
+        match child.try_wait() {
+            Ok(Some(st)) => return st.success() && std::path::Path::new(target).is_dir(),
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return false;
+            }
+            Err(_) => return false,
+        }
+    }
 }
 
 /// 确保 unix 的挂载点目录存在。FUSE 要求挂载点先建好，缺了 rclone 直接
@@ -446,8 +506,12 @@ fn ensure_mount_point(target: &str) -> Result<Option<String>, String> {
 
     #[cfg(target_os = "macos")]
     {
-        // /Volumes 建不了是常态（非管理员账户），直接改挂到家目录，
-        // 不再让用户开终端 sudo mkdir。
+        // /Volumes/<单层名字>：只有挂在这里 Finder 才会当成真正的卷显示。
+        // 建不出来时弹一次管理员授权，建好并归属当前用户，之后免权限。
+        if mac_fallback_target(t).is_some() && mac_create_mount_point(t) {
+            return Ok(None);
+        }
+        // 用户取消了授权（或建点失败）：退到家目录兜底，至少还能挂载成功。
         if let Some(fallback) = mac_fallback_target(t) {
             if std::fs::create_dir_all(&fallback).is_ok() {
                 return Ok(Some(fallback));
@@ -589,27 +653,31 @@ fn migrate_mnt_targets(app: &AppHandle) -> Vec<(String, String)> {
     moved
 }
 
-/// 以前 macOS 的默认挂载点是 `/Volumes/<名字>`，但 /Volumes 属于 root，
-/// 普通账户建不了子目录。启动时把这类连接挪到 `~/Volumes/<名字>`；
-/// 已经建好 /Volumes/<名字> 的（管理员手动建过）保持原样。
+/// 早期 v0.3.18 为了绕开 /Volumes 权限，把 macOS 默认挂载点改到了家目录下的
+/// `~/Volumes/<名字>`，但那样 Finder 不会把它当磁盘显示。现在改为授权建点、挂回
+/// `/Volumes/<名字>`，启动时把这类连接迁回去。
+/// 这里只改配置、不建目录也不弹授权——真正的建点发生在挂载那一刻（ensure_mount_point），
+/// 免得程序一启动就冒出系统授权框。/Volumes 下已有同名条目（真插了块盘）则跳过。
 #[cfg(target_os = "macos")]
 fn migrate_volumes_targets(app: &AppHandle) -> Vec<(String, String)> {
     let mut moved = Vec::new();
     let mut conns = store::load_connections(app);
+    let Some(home) = home_dir() else {
+        return moved;
+    };
+    let home_prefix = format!("{}/Volumes/", home.display());
     for c in conns.iter_mut() {
         let t = c.target.trim().to_string();
-        let Some(nt) = mac_fallback_target(&t) else {
+        // 只处理家目录 ~/Volumes/ 下的一层名字，深层路径不动
+        let Some(rest) = t.strip_prefix(&home_prefix) else {
             continue;
         };
-        // 目录存在就说明这个位置已经可用，不要动正在挂着的卷
-        if std::path::Path::new(&t).is_dir() {
+        if rest.is_empty() || rest.contains('/') || rest == "." || rest == ".." {
             continue;
         }
-        let np = std::path::Path::new(&nt);
-        if np.exists() && !np.is_dir() {
-            continue;
-        }
-        if std::fs::create_dir_all(np).is_err() {
+        let nt = format!("/Volumes/{rest}");
+        // /Volumes 下已有同名位置就不动，免得和真实卷或别的连接打架
+        if std::path::Path::new(&nt).exists() {
             continue;
         }
         c.target = nt.clone();
@@ -653,7 +721,8 @@ fn start_session(app: &AppHandle, state: &AppState, conn: &Connection, restarts:
 
     // Unix 的 FUSE 挂载要求挂载点目录已经存在（Windows 盘符由系统管，不需要），
     // 缺了 rclone 会直接 CRITICAL: cannot open: /mnt/nas: no such file or directory。
-    // macOS 上 /Volumes 建不出来时会自动改到家目录，并把新路径写回连接配置。
+    // macOS 上 /Volumes 建不出来时会弹一次管理员授权建点；用户拒绝则退到家目录，
+    // 并把新路径写回连接配置。
     #[cfg(unix)]
     let _mount_fallback = ensure_mount_point(&conn.target)?;
 

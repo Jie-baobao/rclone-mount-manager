@@ -479,7 +479,7 @@ export const events = {
     isMock() ? mockListen() : listen<SendProgress>("sendto-progress", (e) => cb(e.payload)),
   onSendtoDone: (cb: (r: SendReport) => void): Promise<UnlistenFn> =>
     isMock() ? mockListen() : listen<SendReport>("sendto-done", (e) => cb(e.payload)),
-  /** 老配置里挂在 /mnt 下的连接被自动迁到家目录（以后挂载不再需要管理员密码） */
+  /** 老配置的挂载点被自动迁到当前平台推荐位置（事件携带 [连接名, 新路径] 列表） */
   onTargetsMigrated: (cb: (moved: Array<[string, string]>) => void): Promise<UnlistenFn> =>
     isMock()
       ? mockListen()

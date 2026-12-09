@@ -215,7 +215,7 @@ export default function App() {
       })
       .then((un) => unlisteners.push(un));
 
-    // 老配置：挂载点在 /mnt、/Volumes 下的，后端已经挪到家目录（系统目录要 root 权限）
+    // 老配置：挂载点不在理想位置的，后端会在启动/挂载时迁移并广播到这里
     events
       .onTargetsMigrated((moved) => {
         const tr = tRef.current;
