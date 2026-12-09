@@ -96,10 +96,16 @@ jobs:
           # 这样应用内「一键安装」直接用本地包，不必再联网下载 22MB 的 dmg。
           if [ "${RUNNER_OS}" = "macOS" ]; then
             mkdir -p src-tauri/resources/macfuse
-            MF_DMG_URL=$(curl -fsSL -H 'Accept: application/vnd.github+json' \
-              https://api.github.com/repos/macfuse/macfuse/releases/latest \
-              | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next(a["browser_download_url"] for a in d["assets"] if a["name"].lower().endswith(".dmg")))')
-            curl -fsSL -o /tmp/macfuse.dmg "$MF_DMG_URL"
+            # GitHub API 未认证时容易被限流返回 403，失败就退回固定版本的直链。
+            # 这个版本只用于「内置包」，应用运行时若发现更新仍会走在线安装逻辑。
+            MF_VERSION=5.5.0
+            MF_DMG_URL="https://github.com/macfuse/macfuse/releases/download/macfuse-${MF_VERSION}/macfuse-${MF_VERSION}.dmg"
+            API_URL=$(curl -fsSL -H 'Accept: application/vnd.github+json' \
+              https://api.github.com/repos/macfuse/macfuse/releases/latest 2>/dev/null \
+              | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next(a["browser_download_url"] for a in d["assets"] if a["name"].lower().endswith(".dmg")))' 2>/dev/null) || API_URL=""
+            if [ -n "$API_URL" ]; then MF_DMG_URL="$API_URL"; fi
+            echo "macFUSE dmg: $MF_DMG_URL"
+            curl -fsSL --retry 3 -o /tmp/macfuse.dmg "$MF_DMG_URL"
             MF_MOUNT=$(hdiutil attach -nobrowse -readonly /tmp/macfuse.dmg | tail -1 | awk '{print $NF}')
             find "$MF_MOUNT" -maxdepth 1 -iname '*.pkg' -exec cp {} src-tauri/resources/macfuse/ \;
             hdiutil detach -quiet "$MF_MOUNT"
