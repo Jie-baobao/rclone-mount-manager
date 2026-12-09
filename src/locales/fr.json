@@ -420,7 +420,7 @@
   "st.depsTipUnix": "La mise à jour de rclone télécharge la version officielle et la décompresse dans le dossier de configuration ; elle prend effet au prochain montage (prioritaire sur la version intégrée). Le pilote de montage est mis à jour par le système : utilisez le gestionnaire de paquets de votre distribution.",
   "st.driverSystemManaged": "Géré par le système ou le gestionnaire de paquets ; version actuelle affichée",
   "st.hintWinFsp": "WinFsp introuvable — cliquez sur Installer (une demande UAC apparaîtra)",
-  "st.hintMacFuse": "macFUSE / FUSE-T introuvable — installez macFUSE (brew install --cask macfuse) ou FUSE-T (brew install --cask fuse-t), puis redémarrez",
+  "st.hintMacFuse": "Aucun pilote de montage détecté : cliquez sur Installer pour configurer macFUSE (une demande d'administrateur apparaîtra). Si macOS demande d'approuver une extension système au premier montage, autorisez-la dans Réglages système > Confidentialité et sécurité, puis redémarrez. Vous pouvez aussi installer FUSE-T manuellement (brew install --cask fuse-t).",
   "st.hintFuse": "/dev/fuse introuvable — installez fuse3 (Debian/Ubuntu/deepin : sudo apt install fuse3 ; Fedora : sudo dnf install fuse3)",
   "stats.transferring": "Transferts en cours ({n})",
   "stats.rangeTitle": "Période d'historique",

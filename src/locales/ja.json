@@ -420,7 +420,7 @@
   "st.depsTipUnix": "rclone の更新は公式パッケージをダウンロードして設定フォルダーに展開し、次回マウントで有効になります（同梱版より優先）。マウントドライバーは OS が更新するため、お使いのディストリビューションのパッケージマネージャーで更新してください。",
   "st.driverSystemManaged": "OS またはパッケージマネージャーが管理します。ここには現在のバージョンのみ表示",
   "st.hintWinFsp": "WinFsp が見つかりません。「インストール」を押してください（UAC の確認が出ます）",
-  "st.hintMacFuse": "macFUSE / FUSE-T が見つかりません。macFUSE（brew install --cask macfuse）または FUSE-T（brew install --cask fuse-t）を入れて再起動してください",
+  "st.hintMacFuse": "マウントドライバーが見つかりません。「インストール」を押して macFUSE をセットアップします（管理者認証が表示されます）。初回マウント時にシステム拡張の許可を求められた場合は、「システム設定 > プライバシーとセキュリティ」で許可して再起動してください。FUSE-T を手動でインストールすることもできます（brew install --cask fuse-t）。",
   "st.hintFuse": "/dev/fuse が見つかりません。fuse3 をインストールしてください（Debian/Ubuntu/deepin: sudo apt install fuse3、Fedora: sudo dnf install fuse3）",
   "stats.transferring": "転送中（{n}）",
   "stats.rangeTitle": "履歴の期間",

@@ -420,7 +420,7 @@
   "st.depsTipUnix": "Beim rclone-Update wird die offizielle Version heruntergeladen und in den Konfigurationsordner entpackt; sie wirkt beim nächsten Mounten (vor der mitgelieferten Version). Der Mount-Treiber wird vom System aktualisiert – nutze dafür den Paketmanager deiner Distribution.",
   "st.driverSystemManaged": "Wird von System oder Paketmanager verwaltet; hier steht die aktuelle Version",
   "st.hintWinFsp": "WinFsp nicht gefunden – auf „Installieren“ klicken (UAC-Abfrage erscheint)",
-  "st.hintMacFuse": "macFUSE / FUSE-T nicht gefunden – macFUSE (brew install --cask macfuse) oder FUSE-T (brew install --cask fuse-t) installieren, danach neu starten",
+  "st.hintMacFuse": "Kein Mount-Treiber gefunden: Klicken Sie auf „Installieren\", um macFUSE einzurichten (es erscheint eine Administratorabfrage). Wenn macOS beim ersten Einhängen das Genehmigen einer Systemerweiterung verlangt, erlauben Sie diese unter Systemeinstellungen > Datenschutz & Sicherheit und starten Sie neu. Alternativ können Sie FUSE-T manuell installieren (brew install --cask fuse-t).",
   "st.hintFuse": "/dev/fuse nicht gefunden – fuse3 installieren (Debian/Ubuntu/deepin: sudo apt install fuse3; Fedora: sudo dnf install fuse3)",
   "stats.transferring": "Wird übertragen ({n})",
   "stats.rangeTitle": "Zeitraum",

@@ -54,8 +54,8 @@ jobs:
       - name: 安装前端依赖
         run: npm ci
 
-      # 把 rclone 与 WinFsp 装进安装包，用户装完即用、无需自己配环境
-      - name: 准备内置依赖（rclone / WinFsp）
+      # 把 rclone 与平台 FUSE 驱动装进安装包，用户装完即用、无需自己配环境
+      - name: 准备内置依赖（rclone / WinFsp / macFUSE）
         shell: bash
         run: |
           set -euo pipefail
@@ -92,7 +92,22 @@ jobs:
             curl -fsSL -o src-tauri/resources/winfsp/winfsp.msi "$WINFSP_URL"
           fi
 
+          # macOS：官方只发布 dmg（pkg 藏在里面），下载后挂载取出 pkg 一并内置，
+          # 这样应用内「一键安装」直接用本地包，不必再联网下载 22MB 的 dmg。
+          if [ "${RUNNER_OS}" = "macOS" ]; then
+            mkdir -p src-tauri/resources/macfuse
+            MF_DMG_URL=$(curl -fsSL -H 'Accept: application/vnd.github+json' \
+              https://api.github.com/repos/macfuse/macfuse/releases/latest \
+              | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next(a["browser_download_url"] for a in d["assets"] if a["name"].lower().endswith(".dmg")))')
+            curl -fsSL -o /tmp/macfuse.dmg "$MF_DMG_URL"
+            MF_MOUNT=$(hdiutil attach -nobrowse -readonly /tmp/macfuse.dmg | tail -1 | awk '{print $NF}')
+            find "$MF_MOUNT" -maxdepth 1 -iname '*.pkg' -exec cp {} src-tauri/resources/macfuse/ \;
+            hdiutil detach -quiet "$MF_MOUNT"
+            rm -f /tmp/macfuse.dmg
+          fi
+
           ls -la src-tauri/resources/rclone src-tauri/resources/winfsp
+          [ "${RUNNER_OS}" = "macOS" ] && ls -la src-tauri/resources/macfuse || true
 
       - name: 构建并（打 tag 时）发布
         uses: tauri-apps/tauri-action@v0

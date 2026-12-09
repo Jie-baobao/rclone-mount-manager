@@ -420,7 +420,7 @@
   "st.depsTipUnix": "Updating rclone downloads the official release and unpacks it into the app config folder; it takes effect on the next mount (ahead of the bundled copy). The mount driver is updated by your OS, so upgrade it with your distribution’s package manager.",
   "st.driverSystemManaged": "Managed by your system or package manager; current version shown",
   "st.hintWinFsp": "WinFsp not found — click Install to set it up (a UAC prompt will appear)",
-  "st.hintMacFuse": "macFUSE / FUSE-T not found — install macFUSE (brew install --cask macfuse) or FUSE-T (brew install --cask fuse-t), then reboot",
+  "st.hintMacFuse": "No mount driver found: click Install to set up macFUSE (an admin prompt will appear). If macOS asks to approve a system extension on first mount, allow it in System Settings > Privacy & Security and restart. You can also install FUSE-T manually (brew install --cask fuse-t).",
   "st.hintFuse": "/dev/fuse not found — install fuse3 (Debian/Ubuntu/deepin: sudo apt install fuse3; Fedora: sudo dnf install fuse3)",
   "stats.transferring": "Transferring ({n})",
   "stats.rangeTitle": "History range",

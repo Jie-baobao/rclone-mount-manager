@@ -271,7 +271,7 @@ export interface MountDriver {
   ready: boolean;
   /** 未就绪时的安装指引（后端给的，可能只有中文） */
   hint: string;
-  /** 能否在应用内一键安装（只有 Windows 的 WinFsp 可以） */
+  /** 能否在应用内一键安装（Windows 的 WinFsp、macOS 的 macFUSE） */
   installable: boolean;
   url: string;
 }
@@ -420,6 +420,7 @@ export const api = {
   /** 导出诊断包（日志+脱敏配置打包成 zip），返回 zip 完整路径 */
   exportDiagnostics: () => call<string>("export_diagnostics"),
   installRclone: (version: string) => call<string>("install_rclone", { version }),
+  /** 一键安装挂载驱动：Windows 装 WinFsp，macOS 装 macFUSE（命令名沿用历史命名） */
   installWinfsp: () => call<string>("install_winfsp"),
   openUrl: (url: string) => call<void>("open_url", { url }),
   /** 弹系统通知（标题/正文由前端按当前语言拼好） */

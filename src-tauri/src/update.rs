@@ -9,6 +9,8 @@ use tauri::{AppHandle, Manager};
 const UA: &str = "rclone-mount-manager";
 const RCLONE_VERSION_URL: &str = "https://downloads.rclone.org/version.txt";
 const WINFSP_LATEST_API: &str = "https://api.github.com/repos/winfsp/winfsp/releases/latest";
+/// macFUSE 官方仓库已从 osxfuse/osxfuse 迁到 macfuse/macfuse（2025 年起）
+const MACFUSE_LATEST_API: &str = "https://api.github.com/repos/macfuse/macfuse/releases/latest";
 const APP_LATEST_API: &str =
     "https://api.github.com/repos/Jie-baobao/rclone-mount-manager/releases/latest";
 
@@ -327,6 +329,7 @@ pub fn install_rclone(app: &AppHandle, version: &str) -> Result<String, String> 
 
 // ---------------------------------------------------------------- WinFsp
 
+#[cfg(windows)]
 fn find_bundled_msi(app: &AppHandle) -> Option<PathBuf> {
     let res = app.path().resource_dir().ok()?;
     let cands = [
@@ -346,6 +349,7 @@ fn find_bundled_msi(app: &AppHandle) -> Option<PathBuf> {
     None
 }
 
+#[cfg(windows)]
 fn winfsp_msi_url() -> Result<String, String> {
     let text = get_text(WINFSP_LATEST_API)?;
     let v: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("解析失败：{e}"))?;
@@ -391,9 +395,141 @@ pub fn install_winfsp(app: &AppHandle) -> Result<String, String> {
     Ok("WinFsp 安装完成".into())
 }
 
-#[cfg(not(windows))]
+// ---------------------------------------------------------------- macOS macFUSE
+
+/// 找打包时内置进来的 macFUSE 安装包（CI 会把官方 dmg 里的 pkg 放到 resources/macfuse/）
+#[cfg(target_os = "macos")]
+fn find_bundled_macfuse_pkg(app: &AppHandle) -> Option<PathBuf> {
+    let res = app.path().resource_dir().ok()?;
+    let cands = [res.join("resources").join("macfuse"), res.join("macfuse")];
+    for dir in cands {
+        if let Ok(entries) = fs::read_dir(dir) {
+            for e in entries.flatten() {
+                let p = e.path();
+                if p.extension()
+                    .map(|x| x.eq_ignore_ascii_case("pkg"))
+                    .unwrap_or(false)
+                {
+                    return Some(p);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// 官方最新 macFUSE 的 dmg 下载地址（发布的是 dmg，pkg 藏在里面）
+#[cfg(target_os = "macos")]
+fn macfuse_dmg_url() -> Result<String, String> {
+    let text = get_text(MACFUSE_LATEST_API)?;
+    let v: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("解析失败：{e}"))?;
+    let assets = v["assets"].as_array().cloned().unwrap_or_default();
+    for a in assets {
+        let name = a["name"].as_str().unwrap_or("");
+        if name.to_ascii_lowercase().ends_with(".dmg") {
+            if let Some(url) = a["browser_download_url"].as_str() {
+                return Ok(url.to_string());
+            }
+        }
+    }
+    Err("官方发布页里没找到 macFUSE 的 .dmg 安装包".into())
+}
+
+/// 挂载 dmg，取出里面的 pkg 复制到临时目录，再卸载映像
+#[cfg(target_os = "macos")]
+fn extract_pkg_from_dmg(dmg: &Path) -> Result<PathBuf, String> {
+    let out = std::process::Command::new("hdiutil")
+        .args(["attach", "-nobrowse", "-readonly"])
+        .arg(dmg)
+        .output()
+        .map_err(|e| format!("挂载安装包失败：{e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "挂载安装包失败：{}",
+            String::from_utf8_lossy(&out.stderr)
+        ));
+    }
+    // hdiutil 输出的最后一行末尾就是挂载点，例如 /Volumes/macFUSE
+    let mount = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .last()
+        .and_then(|l| l.split_whitespace().last())
+        .map(PathBuf::from);
+
+    let pkg = mount
+        .as_ref()
+        .and_then(|m| fs::read_dir(m).ok())
+        .and_then(|entries| {
+            entries.flatten().map(|e| e.path()).find(|p| {
+                p.extension()
+                    .map(|x| x.eq_ignore_ascii_case("pkg"))
+                    .unwrap_or(false)
+            })
+        });
+    let dest = std::env::temp_dir()
+        .join("rclone-mount-manager")
+        .join("Install macFUSE.pkg");
+    let result = match pkg {
+        Some(p) => fs::copy(&p, &dest)
+            .map(|_| dest)
+            .map_err(|e| format!("复制安装包失败：{e}")),
+        None => Err("安装包里没找到 .pkg".into()),
+    };
+    if let Some(m) = mount {
+        let _ = std::process::Command::new("hdiutil")
+            .args(["detach", "-quiet"])
+            .arg(&m)
+            .status();
+    }
+    result
+}
+
+/// 路径转成 shell 单引号字符串，供 osascript 内嵌（包名带空格，必须引用）
+#[cfg(target_os = "macos")]
+fn shell_quote(p: &Path) -> String {
+    format!("'{}'", p.to_string_lossy().replace('\'', "'\\''"))
+}
+
+/// 安装 macFUSE：优先用安装包内置的 pkg，否则下载官方 dmg 解包。
+/// installer 要 root，用 osascript 弹系统管理员授权框（和 Windows 的 UAC 一个意思）。
+#[cfg(target_os = "macos")]
+fn install_macfuse(app: &AppHandle) -> Result<String, String> {
+    let pkg = match find_bundled_macfuse_pkg(app) {
+        Some(p) => p,
+        None => {
+            let url = macfuse_dmg_url()?;
+            let tmp = std::env::temp_dir().join("rclone-mount-manager");
+            fs::create_dir_all(&tmp).map_err(|e| format!("创建临时目录失败：{e}"))?;
+            let dmg = tmp.join("macfuse.dmg");
+            download(&url, &dmg)?;
+            let p = extract_pkg_from_dmg(&dmg);
+            let _ = fs::remove_file(&dmg);
+            p?
+        }
+    };
+
+    let script = format!(
+        "do shell script \"installer -pkg {} -target /\" with administrator privileges",
+        shell_quote(&pkg)
+    );
+    let status = std::process::Command::new("osascript")
+        .args(["-e", &script])
+        .status()
+        .map_err(|e| format!("调用安装程序失败：{e}"))?;
+    if !status.success() {
+        return Err("安装已取消或失败（可能拒绝了管理员授权）".into());
+    }
+    Ok("macFUSE 安装完成。首次挂载若提示需批准系统扩展，请到「系统设置 → 隐私与安全性」点允许后重启。".into())
+}
+
+#[cfg(target_os = "macos")]
+pub fn install_winfsp(app: &AppHandle) -> Result<String, String> {
+    install_macfuse(app)
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
 pub fn install_winfsp(_app: &AppHandle) -> Result<String, String> {
-    Err("该平台请用系统包管理器安装 FUSE 驱动：macOS 用 brew install --cask macfuse，Linux 用 apt install fuse3".into())
+    Err("该平台请用系统包管理器安装 FUSE 驱动：Linux 用 apt install fuse3".into())
 }
 
 /// 用系统默认浏览器打开链接

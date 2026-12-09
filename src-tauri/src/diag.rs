@@ -19,7 +19,7 @@ pub struct MountDriver {
     pub ready: bool,
     /// 未就绪时的安装指引；就绪时为空
     pub hint: String,
-    /// 能否在应用内一键安装（目前只有 Windows 的 WinFsp 具备）
+    /// 能否在应用内一键安装（Windows 的 WinFsp、macOS 未装驱动时的 macFUSE）
     pub installable: bool,
     /// 官网 / 安装说明
     pub url: String,
@@ -177,8 +177,8 @@ fn mac_driver() -> MountDriver {
         name: "macFUSE".into(),
         version: String::new(),
         ready: false,
-        hint: "未检测到 macFUSE / FUSE-T：可安装 macFUSE（brew install --cask macfuse）或 FUSE-T（brew install --cask fuse-t），装完需重启".into(),
-        installable: false,
+        hint: "未检测到挂载驱动：点「一键安装」装 macFUSE（会弹管理员授权），首次挂载若提示需批准系统扩展请到「系统设置 → 隐私与安全性」允许后重启；也可用 FUSE-T（brew install --cask fuse-t）".into(),
+        installable: true,
         url: "https://macfuse.io/".into(),
     }
 }

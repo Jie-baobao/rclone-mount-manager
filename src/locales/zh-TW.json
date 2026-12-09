@@ -420,7 +420,7 @@
   "st.depsTipUnix": "rclone 更新會下載官方發佈包並解壓到應用程式設定目錄，下次掛載自動生效（優先於內建版本）。掛載驅動隨系統更新，需要升級時請用發行版自己的套件管理員。",
   "st.driverSystemManaged": "由系統或套件管理員維護，這裡只顯示目前版本",
   "st.hintWinFsp": "未偵測到 WinFsp：點「一鍵安裝」即可（會彈出管理員授權）",
-  "st.hintMacFuse": "未偵測到 macFUSE / FUSE-T：可安裝 macFUSE（brew install --cask macfuse）或 FUSE-T（brew install --cask fuse-t），裝完需重新開機",
+  "st.hintMacFuse": "未偵測到掛載驅動：點「一鍵安裝」安裝 macFUSE（會彈管理員授權），首次掛載若提示批准系統擴充功能請到「系統設定 → 隱私權與安全性」允許後重新開機；也可手動安裝 FUSE-T（brew install --cask fuse-t）",
   "st.hintFuse": "未偵測到 /dev/fuse：請安裝 fuse3（Debian/Ubuntu/deepin: sudo apt install fuse3；Fedora: sudo dnf install fuse3）",
   "stats.transferring": "正在傳輸（{n}）",
   "stats.rangeTitle": "歷史區間",
